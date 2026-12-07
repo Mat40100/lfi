@@ -68,8 +68,9 @@ log "preflight"
 [[ -d $LFI/.git ]] || die "$LFI is not the stack checkout"
 cd "$LFI"
 [[ -f .env ]] || die "$LFI/.env missing"
-grep -q '<max_server_memory_usage>2147483648</max_server_memory_usage>' tinybird-local/clickhouse-lowmem.xml \
-  || die "tinybird-local/clickhouse-lowmem.xml is the old config — git pull first"
+BUDGET=$(sed -nE 's#.*<max_server_memory_usage>([0-9]+)</max_server_memory_usage>.*#\1#p' tinybird-local/clickhouse-lowmem.xml)
+[[ $BUDGET =~ ^[0-9]+$ ]] \
+  || die "cannot read max_server_memory_usage from tinybird-local/clickhouse-lowmem.xml"
 grep -q '<query_views_log>' tinybird-local/clickhouse-lowmem.xml || die "clickhouse-lowmem.xml lacks the system-log TTLs — git pull first"
 grep -qx tinybird-local <<<"$($COMPOSE ps --status running --services)" || die "tinybird-local is not running"
 [[ -x scripts/analytics-check.sh ]] || die "scripts/analytics-check.sh missing — git pull first"
@@ -119,8 +120,8 @@ $COMPOSE stop -t 120 tinybird-local
 $COMPOSE up -d --no-deps tinybird-local
 echo "  waiting for the healthcheck (first flushes + Tinybird API, up to 10 min) ..."
 wait_healthy 600 || { $COMPOSE logs --no-color --tail 40 tinybird-local; die "tinybird-local not healthy after 10 min"; }
-[[ $(ch "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'") == 2147483648 ]] || die "new container does not run the repo config (max_server_memory_usage != 2 GiB)"
-echo "  up, with the 2 GiB budget."
+[[ $(ch "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'") == "$BUDGET" ]] || die "new container does not run the repo config (max_server_memory_usage != $(human "$BUDGET"))"
+echo "  up, with the $(human "$BUDGET") budget."
 
 # ---------------------------------------------------------------- 3. leftovers + verification
 log "3/3 drop renamed system-log copies, then verify"
